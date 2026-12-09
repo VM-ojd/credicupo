@@ -1,6 +1,6 @@
 // ============================================================
 // MÓDULO ÚNICO Y DEFINITIVO - CREDICUPO EXPRESS
-// Menú fijo debajo de la tarjeta azul + Cada crédito independiente
+// Menú fijo debajo de la tarjeta azul + Créditos independientes + BCV Auto
 // ============================================================
 import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -571,6 +571,29 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
     cont.appendChild(div);
   };
 
+  window.forceSyncBcvNow = async () => {
+    if (!window.CC) return;
+    window.CC.showToast("⏳ Consultando tasa oficial BCV...");
+    try {
+      const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
+      const data = await res.json();
+      const bcv = parseFloat(data.promedio || data.venta || data.compra);
+      if (bcv && bcv > 1) {
+        const rateClean = Number(bcv.toFixed(2));
+        await guardarParcialBlindado({ autoRate: true, rate: rateClean });
+        const sel = document.getElementById("modAutoRate");
+        const inp = document.getElementById("modBcvRate");
+        if (sel) sel.value = "true";
+        if (inp) { inp.value = rateClean; inp.disabled = true; }
+        window.CC.showToast(`✅ Tasa BCV actualizada: Bs. ${rateClean.toFixed(2)}`);
+      } else {
+        window.CC.showToast("⚠️ La API BCV no devolvió monto, intenta de nuevo");
+      }
+    } catch (e) {
+      window.CC.showToast("⚠️ Sin respuesta de la API BCV en este momento");
+    }
+  };
+
   window.saveModularRuleSection = async (secKey) => {
     if (!window.CC || !window.CC.state) return;
     const { state, showToast } = window.CC;
@@ -636,10 +659,21 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         renderModularRulesPanel(true);
         showToast(`✅ ${nuevosNiveles.length} niveles guardados y blindados`);
       } else if (secKey === "tasa_bcv") {
-        const rate = Number(document.getElementById("modBcvRate")?.value || 0);
-        if (rate <= 0) return showToast("Ingresa una tasa BCV válida");
-        await guardarParcialBlindado({ rate });
-        showToast(`✅ Tasa BCV actualizada a Bs. ${rate.toFixed(2)}`);
+        const autoRate = document.getElementById("modAutoRate")?.value === "true";
+        const rate = parseFloat(String(document.getElementById("modBcvRate")?.value || "0").replace(",", ".")) || 0;
+        if (!autoRate && rate <= 0) return showToast("Ingresa una tasa BCV válida");
+        await guardarParcialBlindado({ autoRate, ...(rate > 0 ? { rate } : {}) });
+        if (autoRate && window.CC) {
+          window.CC.state.autoFetchedOnce = false;
+          if (typeof window.CC.syncBcvAutoRate === "function") {
+            await window.CC.syncBcvAutoRate();
+          }
+          const inp = document.getElementById("modBcvRate");
+          if (inp) inp.value = window.CC.state.cfg.rate;
+          showToast(`✅ BCV Automático activo: Bs. ${Number(window.CC.state.cfg.rate).toFixed(2)}`);
+        } else {
+          showToast(`✅ Tasa BCV manual guardada: Bs. ${rate.toFixed(2)}`);
+        }
       } else if (secKey === "whatsapp") {
         const ownerWa = (document.getElementById("modOwnerWa")?.value || "").replace(/\D/g, "");
         await guardarParcialBlindado({ ownerWa, wa: ownerWa });
@@ -839,11 +873,20 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         </button>
       `;
     } else if (activeRuleTab === "tasa_bcv") {
+      const isAuto = c.autoRate !== false;
       bodyHtml = `
         <h3 class="card-title">💵 Tasa BCV (Bs. por $1 USD)</h3>
+        <label>Modo de actualización</label>
+        <select id="modAutoRate" onchange="document.getElementById('modBcvRate').disabled = (this.value === 'true')">
+          <option value="true" ${isAuto ? "selected" : ""}>Automática (API BCV en vivo)</option>
+          <option value="false" ${!isAuto ? "selected" : ""}>Manual (Yo la escribo)</option>
+        </select>
         <label>Tasa actual en Bolívares</label>
-        <input type="number" step="0.01" id="modBcvRate" value="${c.rate || ""}">
-        <button type="button" class="btn btn-primary" onclick="saveModularRuleSection('tasa_bcv')">💾 Guardar Tasa BCV</button>
+        <input type="number" step="0.01" id="modBcvRate" value="${c.rate || ""}" ${isAuto ? "disabled" : ""}>
+        <div class="grid-2" style="margin-top:8px;">
+          <button type="button" class="btn btn-primary" style="margin-top:0;" onclick="saveModularRuleSection('tasa_bcv')">💾 Guardar Modo</button>
+          <button type="button" class="btn btn-secondary" style="margin-top:0;" onclick="forceSyncBcvNow()">🔄 Actualizar BCV Ya</button>
+        </div>
       `;
     } else if (activeRuleTab === "whatsapp") {
       bodyHtml = `
