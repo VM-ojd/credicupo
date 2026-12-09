@@ -621,7 +621,7 @@
       const bcv = parseFloat(data.promedio || data.venta || data.compra);
       if (bcv && bcv > 1 && Math.abs(bcv - Number(state.cfg.rate)) > 0.005) {
         state.cfg.rate = Number(bcv.toFixed(2));
-        await setDoc(doc(db, "credicupo", "config"), state.cfg);
+        await setDoc(doc(db, "credicupo", "config"), state.cfg, { merge: true });
       }
     } catch (e) {
       console.warn("No se pudo leer API BCV externa, usando tasa guardada:", e);
@@ -983,7 +983,6 @@
       blkBox.classList.add("hidden");
     }
 
-    // Todos los préstamos abiertos (ordenados del primero al segundo)
     const openLoans = myLoans
       .filter(l => ["pendiente", "activo", "pagando"].includes(l.status))
       .sort((a, b) => a.createdAt - b.createdAt);
@@ -1641,6 +1640,7 @@
     const rateClean = parseFloat(String(document.getElementById("cfgRate").value).replace(",", ".")) || 52.50;
 
     const newCfg = {
+      ...state.cfg,
       appName: document.getElementById("cfgAppName").value.trim() || "CrediCupo Express",
       adminPin: document.getElementById("cfgPin").value.trim() || "7788",
       autoRate,
@@ -1656,7 +1656,7 @@
       levels
     };
 
-    await setDoc(doc(db, "credicupo", "config"), newCfg);
+    await setDoc(doc(db, "credicupo", "config"), newCfg, { merge: true });
     if (autoRate) {
       state.autoFetchedOnce = false;
       syncBcvAutoRate();
@@ -1664,7 +1664,7 @@
     showToast("💾 ¡Tus 10 niveles y cuotas guardados en la nube!");
   };
 
-  window.CC = { db, state, showToast, refreshUI, getLevelRule, getNormalizedSchedule };
+  window.CC = { db, state, showToast, refreshUI, getLevelRule, getNormalizedSchedule, syncBcvAutoRate };
 </script>
 <script type="module" src="./extras.js"></script>
 </body>
