@@ -504,7 +504,8 @@
     loanFilter: "active",
     expandedLoans: {},
     showAllClientLevels: false,
-    selectedQuotasByUser: {}
+    selectedQuotasByUser: {},
+    selectedLoanId: null
   };
 
   let tempPhotos = {};
@@ -523,7 +524,6 @@
     document.getElementById("syncText").textContent = ok ? "En vivo • Sincronizado" : "Sin conexión a nube";
   }
 
-  // HELPER FRECUENCIA Y DÍAS EXACTOS (QUINCENAL = 15 DÍAS, SEMANAL = 7 DÍAS)
   function getLoanStepDays(loan) {
     let freq = String(loan.freq || "").toLowerCase().trim();
     if (!freq && loan.level) {
@@ -533,7 +533,6 @@
     return freq === "quincenal" ? 15 : 7;
   }
 
-  // CANDADO DE SEGURIDAD CON CÓDIGO DE DUEÑO
   window.requestSecureAction = (type, payload, title, descHtml, isDanger = false) => {
     pendingSecureAction = { type, payload };
     document.getElementById("secModalTitle").textContent = title;
@@ -577,7 +576,6 @@
     }
   };
 
-  // NORMALIZA PRÉSTAMOS ANTERIORES O PENDIENTES RESPETANDO 15 DÍAS (QUINCENAL) O 7 DÍAS (SEMANAL)
   function getNormalizedSchedule(loan) {
     const stepDays = getLoanStepDays(loan);
     const baseTime = Number(loan.approvedAt || loan.createdAt || Date.now());
@@ -585,10 +583,12 @@
     if (Array.isArray(loan.schedule) && loan.schedule.length > 0) {
       return loan.schedule.map((s, idx) => {
         const num = Number(s.num) || (idx + 1);
+        const normStatus = s.status === "pagada" ? "pagado" : (s.status || "pendiente");
         return {
           ...s,
           num,
-          dueDate: baseTime + (num * stepDays * 86400000)
+          status: normStatus,
+          dueDate: Number(s.dueDate) || (baseTime + (num * stepDays * 86400000))
         };
       });
     }
@@ -612,7 +612,6 @@
     return arr;
   }
 
-  // CONSULTAR TASA BCV AUTOMÁTICA
   async function syncBcvAutoRate() {
     if (!state.cfg.autoRate || state.autoFetchedOnce) return;
     state.autoFetchedOnce = true;
@@ -629,7 +628,6 @@
     }
   }
 
-  // ESCUCHA EN TIEMPO REAL DE FIRESTORE
   onSnapshot(doc(db, "credicupo", "config"), async (snap) => {
     if (snap.exists()) {
       state.cfg = { ...DEFAULT_CFG, ...snap.data() };
@@ -690,7 +688,6 @@
     }
   }
 
-  // 5 TOQUES PARA PANEL DUEÑO
   let tapCount = 0, tapTimer = null;
   document.getElementById("brandTap").addEventListener("click", () => {
     tapCount++;
@@ -721,7 +718,6 @@
     refreshUI();
   };
 
-  // COMPRIMIR FOTOS
   window.handlePhoto = (input, previewId) => {
     const file = input.files && input.files[0];
     if (!file) return;
@@ -749,7 +745,6 @@
     reader.readAsDataURL(file);
   };
 
-  // AUTH CLIENTE
   window.switchAuth = (mode) => {
     document.getElementById("tabLogin").classList.toggle("active", mode === "login");
     document.getElementById("tabReg").classList.toggle("active", mode === "reg");
@@ -841,7 +836,6 @@
     refreshUI();
   };
 
-  // HELPER NIVELES CON NOMBRE
   function getLevelRule(lvl) {
     const lvls = state.cfg.levels || DEFAULT_CFG.levels;
     const raw = lvls.find(x => Number(x.lvl) === Number(lvl)) || lvls[lvls.length - 1];
@@ -895,7 +889,6 @@
     }).join("");
   }
 
-  // VISTA PREVIA DINÁMICA ANTES DE PEDIR PRÉSTAMO (15 DÍAS QUINCENAL / 7 DÍAS SEMANAL)
   window.updateClientLoanPreview = () => {
     const u = state.users[state.currentUserCedula];
     if (!u) return;
@@ -942,7 +935,11 @@
     document.getElementById("reqSchedulePreview").innerHTML = previewRows;
   };
 
-  // PANEL CLIENTE CON CUOTAS DETALLADAS ANTES Y DURANTE EL PRÉSTAMO
+  window.selectActiveClientLoan = (loanId) => {
+    state.selectedLoanId = loanId;
+    renderClientView();
+  };
+
   function renderClientView() {
     const u = state.users[state.currentUserCedula];
     if (!u) return;
@@ -986,17 +983,46 @@
       blkBox.classList.add("hidden");
     }
 
-    const openLoan = myLoans.find(l => ["pendiente", "activo", "pagando"].includes(l.status));
+    // Todos los préstamos abiertos (ordenados del primero al segundo)
+    const openLoans = myLoans
+      .filter(l => ["pendiente", "activo", "pagando"].includes(l.status))
+      .sort((a, b) => a.createdAt - b.createdAt);
 
-    if (openLoan) {
+    if (openLoans.length > 0) {
       reqBox.classList.add("hidden");
       actBox.classList.remove("hidden");
+
+      if (!state.selectedLoanId || !openLoans.some(l => l.id === state.selectedLoanId)) {
+        state.selectedLoanId = openLoans[0].id;
+      }
+      const openLoan = openLoans.find(l => l.id === state.selectedLoanId) || openLoans[0];
+
+      const switcherHtml = openLoans.length > 1 ? `
+        <div id="multiLoanSwitcher" style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">
+          ${openLoans.map((l, i) => `
+            <button type="button" class="btn btn-sm ${l.id === openLoan.id ? 'btn-primary' : 'btn-secondary'}"
+              style="margin-top:0;flex:1;"
+              onclick="selectActiveClientLoan('${l.id}')">
+              Crédito #${i + 1} ($${Number(l.amount).toFixed(2)})
+            </button>
+          `).join("")}
+        </div>
+      ` : "";
 
       const schedule = getNormalizedSchedule(openLoan);
       const totalQuotas = schedule.length;
       const paidCountInst = schedule.filter(s => s.status === "pagado").length;
       const paidTotalUsd = schedule.filter(s => s.status === "pagado").reduce((acc, x) => acc + Number(x.amount), 0);
       const remTotalUsd = Math.max(0, Number(openLoan.totalDue) - paidTotalUsd);
+
+      const disbBtnHtml = openLoan.disburseProof ? `
+        <div id="cliDisbProofBtn" style="margin-bottom:10px;">
+          <button type="button" class="btn btn-sm btn-secondary" style="width:100%;background:#E3FCEF;color:#006644;border:1px solid #B7EB8F;"
+            onclick="openPhoto('${openLoan.disburseProof}', 'Comprobante de Desembolso • Ref: ${openLoan.disburseRef || 'Pagado'}')">
+            🧾 Ver Capture de tu Préstamo Recibido ${openLoan.disburseRef ? `(Ref: ${openLoan.disburseRef})` : ''}
+          </button>
+        </div>
+      ` : "";
 
       const scheduleHtml = schedule.map(s => {
         const bVal = (Number(s.amount) * rate).toFixed(2);
@@ -1028,12 +1054,13 @@
 
       if (openLoan.status === "pendiente") {
         actBox.innerHTML = `
+          ${switcherHtml}
           <h3 class="card-title">
             <span>Solicitud en Revisión</span>
             <span class="pill pill-pend">PENDIENTE</span>
           </h3>
           <p style="font-size:12px;color:var(--muted);margin:0 0 10px;">
-            Pediste <strong>$${openLoan.amount.toFixed(2)} USD</strong> en <strong>${totalQuotas} ${totalQuotas === 1 ? 'cuota' : 'cuotas'}</strong>. En breve te transferimos a: <strong>${openLoan.payInfo}</strong>
+            Pediste <strong>$${Number(openLoan.amount).toFixed(2)} USD</strong> en <strong>${totalQuotas} ${totalQuotas === 1 ? 'cuota' : 'cuotas'}</strong>. En breve te transferimos a: <strong>${openLoan.payInfo}</strong>
           </p>
           <div class="summary-strip">
             <div>Total Plan<strong>$${Number(openLoan.totalDue).toFixed(2)}</strong></div>
@@ -1049,29 +1076,34 @@
         let payFormHtml = "";
         if (nextInst && nextInst.status === "revision") {
           payFormHtml = `
-            <div class="alert alert-warn" style="margin-top:10px;">
-              🧾 <strong>Cuota ${nextInst.num} en verificación:</strong> Recibimos tu comprobante (Ref: <strong>${nextInst.payRef}</strong>). Apenas lo confirmemos se actualiza tu plan.
+            <div id="cliPayFormBox">
+              <div class="alert alert-warn" style="margin-top:10px;">
+                🧾 <strong>Cuota ${nextInst.num} en verificación:</strong> Recibimos tu comprobante (Ref: <strong>${nextInst.payRef}</strong>). Apenas lo confirmemos se actualiza tu plan.
+              </div>
             </div>`;
         } else if (nextInst) {
           const qBs = (Number(nextInst.amount) * rate).toFixed(2);
           const waMsg = encodeURIComponent(`Hola, soy ${u.nombre} (C.I. ${u.cedula}). Reporto el pago de mi Cuota ${nextInst.num}/${totalQuotas} por $${Number(nextInst.amount).toFixed(2)} (Bs. ${qBs}) en ${state.cfg.appName}.`);
           payFormHtml = `
-            <div class="alert alert-info" style="font-size:12px;margin-top:10px;">
-              <strong>Paga tu Cuota ${nextInst.num} ($${Number(nextInst.amount).toFixed(2)} / Bs. ${qBs}) aquí:</strong><br>
-              • Pago Móvil: ${state.cfg.ownerPm}<br>
-              • Binance Pay: ${state.cfg.ownerBin}
+            <div id="cliPayFormBox">
+              <div class="alert alert-info" style="font-size:12px;margin-top:10px;">
+                <strong>Paga tu Cuota ${nextInst.num} ($${Number(nextInst.amount).toFixed(2)} / Bs. ${qBs}) aquí:</strong><br>
+                • Pago Móvil: ${state.cfg.ownerPm}<br>
+                • Binance Pay: ${state.cfg.ownerBin}
+              </div>
+              <label>Referencia del pago (Cuota ${nextInst.num})</label>
+              <input type="text" id="payRefInput" placeholder="Últimos 6 dígitos o ID">
+              <label>Sube capture del comprobante</label>
+              <input type="file" accept="image/*" onchange="handlePhoto(this, 'payProofPreview')">
+              <img id="payProofPreview" class="preview-img hidden">
+              <button class="btn btn-primary" onclick="submitInstallmentPayment('${openLoan.id}', ${nextInst.num})">Enviar Pago Cuota ${nextInst.num}</button>
+              <a class="btn btn-secondary" target="_blank" href="https://wa.me/${state.cfg.wa}?text=${waMsg}">Avisar por WhatsApp</a>
             </div>
-            <label>Referencia del pago (Cuota ${nextInst.num})</label>
-            <input type="text" id="payRefInput" placeholder="Últimos 6 dígitos o ID">
-            <label>Sube capture del comprobante</label>
-            <input type="file" accept="image/*" onchange="handlePhoto(this, 'payProofPreview')">
-            <img id="payProofPreview" class="preview-img hidden">
-            <button class="btn btn-primary" onclick="submitInstallmentPayment('${openLoan.id}', ${nextInst.num})">Enviar Pago Cuota ${nextInst.num}</button>
-            <a class="btn btn-secondary" target="_blank" href="https://wa.me/${state.cfg.wa}?text=${waMsg}">Avisar por WhatsApp</a>
           `;
         }
 
         actBox.innerHTML = `
+          ${switcherHtml}
           <h3 class="card-title">
             <span>Tus Cuotas (${paidCountInst}/${totalQuotas} pagadas)</span>
             ${isLate ? '<span class="pill pill-mor">CUOTA VENCIDA</span>' : '<span class="pill pill-act">AL DÍA</span>'}
@@ -1081,11 +1113,13 @@
             <div>Cobrado<strong style="color:var(--primary);">$${paidTotalUsd.toFixed(2)}</strong></div>
             <div>Falta<strong style="color:#0747A6;">$${remTotalUsd.toFixed(2)}</strong></div>
           </div>
+          ${disbBtnHtml}
           <div style="margin-bottom:8px;">${scheduleHtml}</div>
           ${payFormHtml}
         `;
       }
     } else {
+      state.selectedLoanId = null;
       actBox.classList.add("hidden");
       if (todayCount >= Number(state.cfg.maxDaily)) {
         reqBox.classList.remove("hidden");
@@ -1124,7 +1158,7 @@
     wrap.innerHTML = myLoans.slice(0, 8).map(l => `
       <div class="row" style="padding:8px 0;border-bottom:1px solid var(--border);">
         <div>
-          <strong>$${l.amount.toFixed(2)} → $${l.totalDue.toFixed(2)}</strong> (${l.quotas || 1} ${(l.quotas || 1) === 1 ? 'cuota' : 'cuotas'})
+          <strong>$${Number(l.amount).toFixed(2)} → $${Number(l.totalDue).toFixed(2)}</strong> (${l.quotas || 1} ${(l.quotas || 1) === 1 ? 'cuota' : 'cuotas'})
           <div style="font-size:11px;color:var(--muted);">${new Date(l.createdAt).toLocaleDateString()}</div>
         </div>
         <span class="pill ${l.status === 'pagado' ? 'pill-pag' : l.status === 'activo' ? 'pill-act' : 'pill-pend'}">${l.status.toUpperCase()}</span>
@@ -1151,6 +1185,7 @@
       amount, totalDue, quotas: chosenQuotas, freq, stepDays, quotaAmount, pct: rule.pct,
       status: "pendiente", createdAt: Date.now(), schedule: []
     });
+    state.selectedLoanId = id;
     showToast(`¡Solicitud de ${chosenQuotas} ${chosenQuotas === 1 ? 'cuota' : 'cuotas'} enviada!`);
   };
 
@@ -1174,7 +1209,6 @@
     showToast(`Comprobante de Cuota ${instNum} enviado`);
   };
 
-  // PANEL ADMIN CON DESGLOSE, ELIMINAR Y CANDADO DE CÓDIGO MAESTRO
   window.switchAdminTab = (tab) => {
     document.getElementById("admTabLoans").classList.toggle("active", tab === "loans");
     document.getElementById("admTabUsers").classList.toggle("active", tab === "users");
@@ -1316,7 +1350,7 @@
             </div>
             <div style="font-size:12px;margin:6px 0;line-height:1.5;">
               Nivel: <strong>${lvlTag}</strong> • Tel: <a href="https://wa.me/58${l.phone.replace(/^0/,'')}" target="_blank" style="color:var(--primary);font-weight:700;">${l.phone}</a><br>
-              Prestar: <strong>$${l.amount.toFixed(2)} (Bs. ${(l.amount * rate).toFixed(2)})</strong> • Total: <strong>$${l.totalDue.toFixed(2)}</strong><br>
+              Prestar: <strong>$${Number(l.amount).toFixed(2)} (Bs. ${(Number(l.amount) * rate).toFixed(2)})</strong> • Total: <strong>$${Number(l.totalDue).toFixed(2)}</strong><br>
               Plan: <strong>${totalQuotas} ${totalQuotas === 1 ? 'cuota' : 'cuotas'} ${freqTxt}</strong> de <strong>$${(l.quotaAmount || l.totalDue).toFixed(2)}</strong> (${paidCnt}/${totalQuotas} pagadas)<br>
               Cuenta: <strong>${l.payInfo}</strong>
               ${revInst ? `<br>Pago reportado Cuota ${revInst.num} • Ref: <strong>${revInst.payRef}</strong>` : ""}
@@ -1362,7 +1396,6 @@
     }).join("");
   };
 
-  // DISPARADORES CON CANDADO DE CÓDIGO MAESTRO
   window.askApproveLoan = (id) => {
     const l = state.loans[id];
     if (!l) return;
@@ -1423,7 +1456,6 @@
     );
   };
 
-  // EJECUTORES REALES TRAS VALIDAR EL PIN (15 DÍAS QUINCENAL / 7 DÍAS SEMANAL)
   async function runApproveLoan(id) {
     const l = state.loans[id];
     if (!l) return;
@@ -1510,7 +1542,6 @@
     document.getElementById("photoModal").classList.remove("hidden");
   };
 
-  // CONFIGURACIÓN ADMIN CON NOMBRE DE NIVELES
   window.toggleRateInput = () => {
     const isAuto = document.getElementById("cfgAutoRate").value === "true";
     document.getElementById("cfgRate").disabled = isAuto;
@@ -1632,8 +1663,9 @@
     }
     showToast("💾 ¡Tus 10 niveles y cuotas guardados en la nube!");
   };
-    window.CC = { db, state, showToast, refreshUI, getLevelRule, getNormalizedSchedule };
+
+  window.CC = { db, state, showToast, refreshUI, getLevelRule, getNormalizedSchedule };
 </script>
-  <script type="module" src="./extras.js"></script>
+<script type="module" src="./extras.js"></script>
 </body>
 </html>
