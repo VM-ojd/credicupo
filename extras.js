@@ -1,6 +1,6 @@
 // ============================================================
 // MÓDULO ÚNICO Y DEFINITIVO - CREDICUPO EXPRESS
-// Menú fijo debajo de la tarjeta azul + Cada botón a lo suyo
+// Menú fijo debajo de la tarjeta azul + Cada crédito independiente
 // ============================================================
 import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -9,7 +9,6 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
   let currentApproveLoanId = null;
   let knownSig = null;
   let clientKnownSig = null;
-  let selectedActiveLoanId = null;
   let restaurandoCfg = false;
   let activeRuleTab = "datos_app";
   let activeClientTab = "paga_cuota";
@@ -312,10 +311,10 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
   }
 
   function findClientHeroCard(viewClient) {
-    // Buscar específicamente la tarjeta azul de bienvenida ("Hola, ..." / "Tasa BCV hoy")
     const candidates = Array.from(viewClient.children).filter(el =>
       el.id !== "clientModularNavCard" &&
       el.id !== "cliActiveLoanBox" &&
+      el.id !== "cliRequestBox" &&
       el.id !== "cliRequestLoanBox" &&
       el.id !== "cliExtraParallelCard" &&
       el.id !== "cliEditPayMethodCard" &&
@@ -325,7 +324,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       (el.textContent || "").includes("Tasa BCV hoy") ||
       (el.textContent || "").includes("Progreso para subir de nivel")
     );
-    return byText || viewClient.querySelector(".hero-card") || candidates[0] || null;
+    return byText || viewClient.querySelector(".hero-box") || candidates[0] || null;
   }
 
   window.selectClientMenuTab = (tabKey) => {
@@ -356,7 +355,6 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       activeClientTab = (activeLoans.length > 0 || hasPending) ? "paga_cuota" : "pedir_credito";
     }
 
-    // 1. Mantener la barra de 7 botones SIEMPRE justo debajo de la tarjeta azul del cupo
     let navWrap = document.getElementById("clientModularNavCard");
     if (!navWrap) {
       navWrap = document.createElement("div");
@@ -420,8 +418,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       `;
     }
 
-    // 2. Secciones de la vista cliente
-    const reqBox = document.getElementById("cliRequestLoanBox") || document.getElementById("reqQuotaSelect")?.closest(".card");
+    const reqBox = document.getElementById("cliRequestBox") || document.getElementById("reqQuotaSelect")?.closest(".card");
     const actBox = document.getElementById("cliActiveLoanBox");
     const extraCard = document.getElementById("cliExtraParallelCard");
     const payCard = document.getElementById("cliEditPayMethodCard");
@@ -438,7 +435,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
 
     const showReq = activeClientTab === "pedir_credito" && activeLoans.length === 0 && !hasPending && !!reqBox;
     const showAct = activeClientTab === "paga_cuota" && !!actBox && (activeLoans.length > 0 || hasPending);
-    const showExtra = activeClientTab === "pedir_otro" && !!extraCard && activeLoans.length === 1 && !u.blocked;
+    const showExtra = activeClientTab === "pedir_otro" && !!extraCard && activeLoans.length === 1 && !hasPending && !u.blocked;
     const showPay = activeClientTab === "datos_cuentas" && !!payCard;
     const showLevels = activeClientTab === "niveles" && !!levelsCard;
     const showHist = activeClientTab === "niveles_anterior" && !!histCard;
@@ -645,16 +642,16 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         showToast(`✅ Tasa BCV actualizada a Bs. ${rate.toFixed(2)}`);
       } else if (secKey === "whatsapp") {
         const ownerWa = (document.getElementById("modOwnerWa")?.value || "").replace(/\D/g, "");
-        await guardarParcialBlindado({ ownerWa });
+        await guardarParcialBlindado({ ownerWa, wa: ownerWa });
         showToast("✅ WhatsApp de soporte guardado");
       } else if (secKey === "cupos") {
-        const dailyLimit = Number(document.getElementById("modDailyLimit")?.value || 3);
-        const loansPerLevel = Number(document.getElementById("modLoansPerLevel")?.value || 5);
-        await guardarParcialBlindado({ dailyLimit, loansPerLevel });
+        const maxDaily = Number(document.getElementById("modDailyLimit")?.value || 3);
+        const paysPerLvl = Number(document.getElementById("modLoansPerLevel")?.value || 5);
+        await guardarParcialBlindado({ dailyLimit: maxDaily, maxDaily, loansPerLevel: paysPerLvl, paysPerLvl });
         showToast("✅ Reglas de cupos guardadas");
       } else if (secKey === "capital") {
-        const initialCapital = Number(document.getElementById("modCapital")?.value || 0);
-        await guardarParcialBlindado({ initialCapital });
+        const capital = Number(document.getElementById("modCapital")?.value || 0);
+        await guardarParcialBlindado({ initialCapital: capital, capital });
         showToast("✅ Capital base guardado");
       } else if (secKey === "terminos") {
         const termsText = (document.getElementById("modTermsText")?.value || "").trim();
@@ -852,23 +849,23 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       bodyHtml = `
         <h3 class="card-title">💬 WhatsApp de Soporte</h3>
         <label>Número con código de país (ej: 584126985783)</label>
-        <input type="tel" id="modOwnerWa" value="${c.ownerWa || ""}" placeholder="584126985783">
+        <input type="tel" id="modOwnerWa" value="${c.ownerWa || c.wa || ""}" placeholder="584126985783">
         <button type="button" class="btn btn-primary" onclick="saveModularRuleSection('whatsapp')">💾 Guardar WhatsApp</button>
       `;
     } else if (activeRuleTab === "cupos") {
       bodyHtml = `
         <h3 class="card-title">📊 Reglas de Cupos y Progreso</h3>
         <label>Máximo de solicitudes diarias por cliente</label>
-        <input type="number" min="1" id="modDailyLimit" value="${c.dailyLimit ?? 3}">
+        <input type="number" min="1" id="modDailyLimit" value="${c.dailyLimit ?? c.maxDaily ?? 3}">
         <label>Préstamos pagados para subir de nivel</label>
-        <input type="number" min="1" id="modLoansPerLevel" value="${c.loansPerLevel ?? 5}">
+        <input type="number" min="1" id="modLoansPerLevel" value="${c.loansPerLevel ?? c.paysPerLvl ?? 5}">
         <button type="button" class="btn btn-primary" onclick="saveModularRuleSection('cupos')">💾 Guardar Cupos</button>
       `;
     } else if (activeRuleTab === "capital") {
       bodyHtml = `
         <h3 class="card-title">💰 Capital Base</h3>
         <label>Capital inicial disponible ($ USD)</label>
-        <input type="number" step="0.01" id="modCapital" value="${c.initialCapital ?? 50}">
+        <input type="number" step="0.01" id="modCapital" value="${c.initialCapital ?? c.capital ?? 50}">
         <button type="button" class="btn btn-primary" onclick="saveModularRuleSection('capital')">💾 Guardar Capital</button>
       `;
     } else if (activeRuleTab === "terminos") {
@@ -1100,11 +1097,11 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
     window.submitInstallmentPayment = wrappedPay;
   }
 
-  const origExecPin = window.executePendingPinAction;
-  if (origExecPin && !origExecPin._clientNotifWrapped) {
+  const origExecSec = window.executeSecureAction;
+  if (origExecSec && !origExecSec._clientNotifWrapped) {
     const wrappedExec = async () => {
       const loansBefore = JSON.parse(JSON.stringify(window.CC?.state?.loans || {}));
-      await origExecPin();
+      await origExecSec();
       if (!window.CC) return;
       const loansAfter = window.CC.state.loans || {};
 
@@ -1128,7 +1125,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         } else if (Array.isArray(after.schedule) && Array.isArray(before.schedule)) {
           after.schedule.forEach(async (qAfter, idx) => {
             const qBefore = before.schedule[idx];
-            if (qBefore && qBefore.status !== "pagada" && qAfter.status === "pagada") {
+            if (qBefore && qBefore.status !== "pagado" && qAfter.status === "pagado") {
               await window.sendClientTelegramAlert(
                 after.cedula,
                 `¡Cuota #${qAfter.num} aprobada! 🎉✅`,
@@ -1140,7 +1137,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       });
     };
     wrappedExec._clientNotifWrapped = true;
-    window.executePendingPinAction = wrappedExec;
+    window.executeSecureAction = wrappedExec;
   }
 
   window.rejectQuotaPayment = async (loanId, instNum) => {
@@ -1164,6 +1161,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       delete limpio.payRef;
       delete limpio.payProof;
       delete limpio.paidAt;
+      delete limpio.sentAt;
       delete limpio.reportedAt;
       return limpio;
     });
@@ -1207,7 +1205,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
     const days = Number(document.getElementById("extDaysSelect")?.value || 1);
     const pctPerDay = Number(state.cfg.extDailyPct ?? 4);
     const sched = [...(l.schedule || [])];
-    const idx = sched.findIndex(q => q.num === instNum);
+    const idx = sched.findIndex(q => Number(q.num) === Number(instNum));
     if (idx === -1) return;
 
     const baseAmt = Number(sched[idx].amount);
@@ -1242,7 +1240,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
     const l = state.loans[loanId];
     if (!l) return;
     const sched = [...(l.schedule || [])];
-    const idx = sched.findIndex(q => q.num === instNum);
+    const idx = sched.findIndex(q => Number(q.num) === Number(instNum));
     if (idx === -1) return;
 
     const q = sched[idx];
@@ -1356,7 +1354,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       card.innerHTML = `
         <div class="card-title" style="margin-bottom:6px;">
           <span>🔓 Edición Autorizada por el Dueño</span>
-          <span class="badge b-ok">HABILITADO</span>
+          <span class="pill pill-pag">HABILITADO</span>
         </div>
         <div class="alert alert-info" style="font-size:12px;">
           Corrige tus datos o cuenta de cobro. Al guardar, el candado volverá a cerrarse por seguridad.
@@ -1584,6 +1582,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
     const quotas = Math.min(rule.quotas, Math.max(1, Number(qSel?.value || rule.quotas)));
     const totalDue = Number((rule.amount * (1 + rule.interest / 100)).toFixed(2));
     const quotaAmount = Number((totalDue / quotas).toFixed(2));
+    const stepDays = String(rule.freq || "").toLowerCase() === "quincenal" ? 15 : 7;
     const loanId = "LN_" + Date.now();
 
     await setDoc(doc(db, "loans", loanId), {
@@ -1595,15 +1594,20 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       level: chosenLvl,
       levelName: rule.name,
       amount: rule.amount,
+      pct: rule.interest,
       interest: rule.interest,
       totalDue,
       quotas,
       quotaAmount,
       freq: rule.freq,
+      stepDays,
       isAdditional: true,
       status: "pendiente",
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      schedule: []
     });
+
+    state.selectedLoanId = loanId;
 
     const title = `Crédito Adicional Solicitado ➕💸`;
     const body = `${u.nombre} (V-${u.cedula}) pidió crédito adicional Nivel ${chosenLvl} (${rule.name}) por $${rule.amount.toFixed(2)} USD (+${rule.interest}% = $${totalDue.toFixed(2)} USD) en ${quotas} cuota(s).`;
@@ -1614,13 +1618,8 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
     showToast(`✅ Solicitud enviada (+${rule.interest}% interés)`);
   };
 
-  window._selectClientLoan = (id) => {
-    selectedActiveLoanId = id;
-    if (window.CC && window.CC.refreshUI) window.CC.refreshUI();
-  };
-
   // ------------------------------------------------------------
-  // I. GANANCIA EN VIVO (PINTADA DIRECTO EN CADA REFRESHUI)
+  // I. GANANCIA EN VIVO
   // ------------------------------------------------------------
   function calcularGananciaTotalReal() {
     if (!window.CC || !window.CC.state) return 0;
@@ -1637,7 +1636,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         ganancia += gananciaPrestamo;
       } else if (Array.isArray(l.schedule) && totalPagar > 0) {
         const cobrado = l.schedule
-          .filter(q => q.status === "pagada")
+          .filter(q => q.status === "pagado" || q.status === "pagada")
           .reduce((acc, q) => acc + (Number(q.amount) || 0), 0);
         ganancia += (cobrado / totalPagar) * gananciaPrestamo;
       }
@@ -1649,28 +1648,10 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
   function pintarGananciaEnPantalla() {
     if (!window.CC || !window.CC.state || !window.CC.state.isAdmin) return;
     const totalGanancia = calcularGananciaTotalReal();
-    const textoNuevo = `$${totalGanancia.toFixed(2)}`;
-
-    const strip = document.querySelector("#viewAdmin .summary-strip");
-    if (!strip) return;
-
-    Array.from(strip.children).forEach(box => {
-      if ((box.textContent || "").toLowerCase().includes("ganancia")) {
-        const hijos = box.querySelectorAll("*");
-        let actualizado = false;
-        hijos.forEach(el => {
-          if (el.children.length === 0 && (el.textContent || "").includes("$")) {
-            if (el.textContent.trim() !== textoNuevo) {
-              el.textContent = textoNuevo;
-            }
-            actualizado = true;
-          }
-        });
-        if (!actualizado) {
-          box.innerHTML = `<div style="font-size:11px;color:var(--muted);">Ganancia</div><div style="font-size:18px;font-weight:800;color:#00875A;">${textoNuevo}</div>`;
-        }
-      }
-    });
+    const ganEl = document.getElementById("admGanancia");
+    if (ganEl) {
+      ganEl.textContent = `$${totalGanancia.toFixed(2)}`;
+    }
   }
 
   // ------------------------------------------------------------
@@ -1797,7 +1778,6 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       const { db, state, showToast } = window.CC;
       const c = state.cfg;
 
-      // Reparar automáticamente la propiedad lvl en niveles si falta
       if (Array.isArray(c.levels) && c.levels.some(item => item && !item.lvl)) {
         const reparados = c.levels.map((item, idx) => ({
           ...item,
@@ -1822,7 +1802,6 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         window.CC.refreshUI = wrappedRefresh;
       }
 
-      // Blindaje anti-borrado total (niveles, Pago Móvil, UBII, Telegram, etc.)
       const nivelesIncompletos = !Array.isArray(c.levels) || c.levels.length === 0 || Number(c.levels[0]?.amount || 0) <= 0;
       const datosFaltantes = !c.ownerPm || !c.ownerUbii || !c.tgBotToken || !c.tgOwnerChatId;
 
@@ -1859,7 +1838,6 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
       renderModularRulesPanel(false);
       injectClientPayEditor();
 
-      // Capturar Chat ID de Telegram del cliente
       if (state.currentUserCedula && state.users[state.currentUserCedula]) {
         const u = state.users[state.currentUserCedula];
         const currentTgId = getCurrentTelegramUserId();
@@ -1869,43 +1847,17 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         }
       }
 
-      // Vista del Cliente
       const viewClient = document.getElementById("viewClient");
       const actBox = document.getElementById("cliActiveLoanBox");
 
       if (viewClient && !viewClient.classList.contains("hidden") && state.currentUserCedula) {
         const u = state.users[state.currentUserCedula];
         const myLoans = Object.values(state.loans || {}).filter(l => l.cedula === state.currentUserCedula);
-        const activeLoans = myLoans
-          .filter(l => ["activo", "pagando"].includes(l.status))
+        const openLoans = myLoans
+          .filter(l => ["pendiente", "activo", "pagando"].includes(l.status))
           .sort((a, b) => a.createdAt - b.createdAt);
-        const hasPending = myLoans.some(l => l.status === "pendiente");
-
-        let switcher = document.getElementById("multiLoanSwitcher");
-        if (actBox && activeLoans.length > 1) {
-          if (!selectedActiveLoanId || !activeLoans.some(l => l.id === selectedActiveLoanId)) {
-            selectedActiveLoanId = activeLoans[0].id;
-          }
-          if (!switcher) {
-            switcher = document.createElement("div");
-            switcher.id = "multiLoanSwitcher";
-            switcher.style.cssText = "display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;";
-            actBox.insertBefore(switcher, actBox.firstChild);
-          }
-          const swSig = activeLoans.map(l => `${l.id}-${l.id === selectedActiveLoanId ? 1 : 0}`).join("|");
-          if (switcher.dataset.sig !== swSig) {
-            switcher.dataset.sig = swSig;
-            switcher.innerHTML = activeLoans.map((l, i) => `
-              <button type="button" class="btn btn-sm ${l.id === selectedActiveLoanId ? "btn-primary" : "btn-secondary"}"
-                style="margin-top:0;flex:1;"
-                onclick="window._selectClientLoan('${l.id}')">
-                Crédito #${i + 1} ($${Number(l.amount).toFixed(2)})
-              </button>
-            `).join("");
-          }
-        } else if (switcher) {
-          switcher.remove();
-        }
+        const activeLoans = openLoans.filter(l => ["activo", "pagando"].includes(l.status));
+        const hasPending = openLoans.some(l => l.status === "pendiente");
 
         if (actBox) {
           const infoAlert = actBox.querySelector(".alert.alert-info");
@@ -1916,29 +1868,12 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
             }
           }
 
-          const activeLoan = activeLoans.find(l => l.id === selectedActiveLoanId) || activeLoans[activeLoans.length - 1];
-          injectExtensionWidgetInClient(activeLoan, c);
-
-          if (activeLoan && activeLoan.disburseProof && !document.getElementById("cliDisbProofBtn")) {
-            const strip = actBox.querySelector(".summary-strip");
-            if (strip) {
-              const btnWrap = document.createElement("div");
-              btnWrap.id = "cliDisbProofBtn";
-              btnWrap.style.cssText = "margin-bottom:10px;";
-              btnWrap.innerHTML = `
-                <button type="button" class="btn btn-sm btn-secondary" style="width:100%;background:#E3FCEF;color:#006644;border:1px solid #B7EB8F;"
-                  onclick="openPhoto('${activeLoan.disburseProof}', 'Comprobante de Desembolso • Ref: ${activeLoan.disburseRef || 'Pagado'}')">
-                  🧾 Ver Capture de tu Préstamo Recibido ${activeLoan.disburseRef ? `(Ref: ${activeLoan.disburseRef})` : ''}
-                </button>
-              `;
-              strip.parentNode.insertBefore(btnWrap, strip.nextSibling);
-            }
-          }
+          const currentLoan = openLoans.find(l => l.id === state.selectedLoanId) || openLoans[0];
+          injectExtensionWidgetInClient(currentLoan, c);
         }
 
-        // Tarjeta de crédito adicional: SOLO cuando activeLoans.length === 1
         let addCard = document.getElementById("cliExtraParallelCard");
-        if (u && activeLoans.length === 1 && !u.blocked) {
+        if (u && activeLoans.length === 1 && !hasPending && !u.blocked) {
           if (!addCard) {
             addCard = document.createElement("div");
             addCard.id = "cliExtraParallelCard";
@@ -1950,47 +1885,35 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
             else viewClient.appendChild(addCard);
           }
 
-          const cardSig = `${u.cedula}-${u.level}-${hasPending ? 1 : 0}-${activeLoans.length}`;
+          const cardSig = `${u.cedula}-${u.level}-${activeLoans.length}`;
           if (addCard.dataset.sig !== cardSig) {
             addCard.dataset.sig = cardSig;
-            if (hasPending) {
-              addCard.innerHTML = `
-                <div class="card-title" style="margin-bottom:4px;">
-                  <span>➕ Crédito Adicional</span>
-                  <span class="badge b-warn">EN REVISIÓN</span>
-                </div>
-                <div class="alert alert-warn" style="margin-bottom:0;font-size:12px;">
-                  ⏳ Ya tienes una solicitud adicional pendiente por aprobación del dueño.
-                </div>
-              `;
-            } else {
-              const avail = getAvailableLevelsUpTo(Number(u.level) || 1);
-              const optionsHtml = avail.slice().reverse().map(r =>
-                `<option value="${r.level}">Nivel ${r.level} • ${r.name} ($${r.amount.toFixed(2)} USD)</option>`
-              ).join("");
+            const avail = getAvailableLevelsUpTo(Number(u.level) || 1);
+            const optionsHtml = avail.slice().reverse().map(r =>
+              `<option value="${r.level}">Nivel ${r.level} • ${r.name} ($${r.amount.toFixed(2)} USD)</option>`
+            ).join("");
 
-              addCard.innerHTML = `
-                <div class="card-title" style="margin-bottom:6px;">
-                  <span>➕ Pedir Otro Crédito Activo</span>
-                </div>
-                <div style="font-size:12px;color:var(--muted);">
-                  Puedes solicitar 1 crédito adicional en tu nivel actual (<strong>Nivel ${u.level}</strong>) o en un nivel inferior.
-                </div>
-                <div id="extraParallelForm" style="margin-top:10px;border-top:1px dashed var(--border);padding-top:8px;">
-                  <label style="margin-top:0;">Elige el nivel del crédito adicional</label>
-                  <select id="extraLoanLevelSel" onchange="updateExtraLoanCalc()">
-                    ${optionsHtml}
-                  </select>
-                  <label>Cantidad de cuotas</label>
-                  <select id="extraLoanQuotaSel" onchange="updateExtraLoanCalc()"></select>
-                  <div id="extraLoanPreview" class="alert alert-info" style="margin-top:8px;margin-bottom:8px;font-size:12px;"></div>
-                  <button type="button" class="btn btn-primary" onclick="submitExtraParallelLoan()">
-                    Enviar Solicitud de Crédito Adicional
-                  </button>
-                </div>
-              `;
-              setTimeout(() => window.updateExtraLoanCalc(), 50);
-            }
+            addCard.innerHTML = `
+              <div class="card-title" style="margin-bottom:6px;">
+                <span>➕ Pedir Otro Crédito Activo</span>
+              </div>
+              <div style="font-size:12px;color:var(--muted);">
+                Puedes solicitar 1 crédito adicional en tu nivel actual (<strong>Nivel ${u.level}</strong>) o en un nivel inferior.
+              </div>
+              <div id="extraParallelForm" style="margin-top:10px;border-top:1px dashed var(--border);padding-top:8px;">
+                <label style="margin-top:0;">Elige el nivel del crédito adicional</label>
+                <select id="extraLoanLevelSel" onchange="updateExtraLoanCalc()">
+                  ${optionsHtml}
+                </select>
+                <label>Cantidad de cuotas</label>
+                <select id="extraLoanQuotaSel" onchange="updateExtraLoanCalc()"></select>
+                <div id="extraLoanPreview" class="alert alert-info" style="margin-top:8px;margin-bottom:8px;font-size:12px;"></div>
+                <button type="button" class="btn btn-primary" onclick="submitExtraParallelLoan()">
+                  Enviar Solicitud de Crédito Adicional
+                </button>
+              </div>
+            `;
+            setTimeout(() => window.updateExtraLoanCalc(), 50);
           }
         } else if (addCard) {
           addCard.remove();
@@ -2013,7 +1936,7 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
           if (!loan) return;
 
           const cuotasEnRevision = (loan.schedule || []).filter(q =>
-            q.status !== "pagada" && (q.status === "revision" || q.status === "pagando" || q.payRef || q.payProof)
+            q.status !== "pagado" && q.status !== "pagada" && (q.status === "revision" || q.status === "pagando" || q.payRef || q.payProof)
           );
           cuotasEnRevision.forEach(q => {
             const btnId = `btnRejQ_${loan.id}_${q.num}`;
@@ -2129,7 +2052,6 @@ import { doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebase
         });
       }
 
-      // Alertas sonoras en vivo
       const loansArr = Object.values(state.loans || {});
       const pendCount = loansArr.filter(l => l.status === "pendiente").length;
       const revCount = loansArr.filter(l => l.status === "pagando").length;
